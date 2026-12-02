@@ -2666,6 +2666,33 @@
     return data;
   }
 
+  // Puts each SP part on the phases that carry hours, so points land in the quarter of that work.
+  // Flow points go to mapping, package, and adapt; dependency, mapping, and connection points to
+  // mapping; type, category, and effort points across all phases. Shares follow each phase's hours.
+  function allocatePhaseSP(phases, flowPts, mapPts, basePts) {
+    const out = zeroPhases();
+    const withHours = (keys) => keys.filter((k) => n(phases[k]) > 0);
+    const place = (preferred, pts) => {
+      if (!pts) return;
+      let keys = withHours(preferred);
+      if (!keys.length) keys = withHours(PHASE_KEYS);
+      const total = keys.reduce((s, k) => s + phases[k], 0);
+      if (total <= 0) return;
+      keys.forEach((k) => {
+        out[k] += (pts * phases[k]) / total;
+      });
+    };
+    place(["mapping", "package", "adapt"], flowPts);
+    place(["mapping"], mapPts);
+    place(PHASE_KEYS, basePts);
+    return out;
+  }
+
+  // Points for one slice of a project: its share of the project's total hours.
+  function pointsShare(totalSP, sliceHours, allHours) {
+    return allHours > 0 ? totalSP * (n(sliceHours) / allHours) : 0;
+  }
+
   function calcLifecycle(p, rates) {
     if (p.status === "Cancelled") {
       return {
@@ -2732,10 +2759,23 @@
     const deliveryHours = PHASE_KEYS.reduce((s, k) => s + phases[k], 0);
     const plan = meetingPlan(p, rates, deliveryHours);
 
+    // Each SP part lands on the phases that carry its hours (see allocatePhaseSP).
+    const phaseSP = zeroPhases();
+    if (!directHours && !monthlyOnly) {
+      const flowPts =
+        n(p.std) * LOOKUPS.flowSP.Standard + n(p.cpx) * LOOKUPS.flowSP.Complex + n(p.ins) * LOOKUPS.flowSP.Insane;
+      const mapPts =
+        (LOOKUPS.dependency[p.dependency] || 0) + (LOOKUPS.mapping[p.mapping] || 0) + (LOOKUPS.connection[p.connection] || 0);
+      const basePts =
+        (LOOKUPS.typeBase[p.type] || 0) + (LOOKUPS.categoryWeight[p.category] || 0) + (LOOKUPS.effort[p.effort] || 0);
+      Object.assign(phaseSP, allocatePhaseSP(phases, flowPts, mapPts, basePts));
+    }
+
     return {
       totalSP,
       periodWeightSP,
       phases,
+      phaseSP,
       deliveryHours,
       meetingsHours: plan.hours,
       meetingPlan: plan,
@@ -2791,7 +2831,11 @@
         deliveryInQ: quarterHours,
         meetingsInQ: 0,
         quarterHours,
-        quarterSP: quarterHours > 0 ? life.totalSP : 0,
+        quarterSP: pointsShare(
+          life.totalSP,
+          quarterHours,
+          projectHasMonthHours(p) ? totalQuarterHours(p) : n(p.premiumHours)
+        ),
         hasWorkInQuarter: quarterHours > 0 || (planned === true && !monthApplies),
       };
     }
@@ -2809,12 +2853,10 @@
       }
       const phaseHoursInQ = zeroPhases();
       phaseHoursInQ.package = quarterHours;
-      const quarterSP =
-        isQuarterHoursType(p.type) && life.estimatedHours > 0
-          ? life.totalSP * (quarterHours / life.estimatedHours)
-          : quarterHours > 0
-            ? life.totalSP
-            : 0;
+      const allHours = useDatedActuals
+        ? Object.values(p.actualByQuarter || {}).reduce((s, v) => s + n(v), 0)
+        : totalQuarterHours(p);
+      const quarterSP = pointsShare(life.totalSP, quarterHours, allHours);
       return {
         ...life,
         phaseHoursInQ,
@@ -2844,19 +2886,19 @@
         ? life.meetingsHours * (deliveryInQ / life.deliveryHours)
         : 0;
 
-    let quarterSP = 0;
-    if (life.isDirectHours) {
-      // Premium / Misc: full Total SP counts in the quarter where hours are assigned
-      quarterSP = p.phaseQuarters.package === quarter ? life.totalSP : 0;
-    } else if (life.deliveryHours > 0) {
-      quarterSP = life.totalSP * (deliveryInQ / life.deliveryHours);
-    }
+    // Points follow the phases in this quarter, like hours do (see allocatePhaseSP).
+    const phaseSPInQ = zeroPhases();
+    PHASE_KEYS.forEach((k) => {
+      phaseSPInQ[k] = p.phaseQuarters[k] === quarter ? n(life.phaseSP && life.phaseSP[k]) : 0;
+    });
+    const quarterSP = PHASE_KEYS.reduce((s, k) => s + phaseSPInQ[k], 0);
 
     return addEnteredMonthHours(
       applyMonthSlice(
         {
           ...life,
           phaseHoursInQ,
+          phaseSPInQ,
           deliveryInQ,
           meetingsInQ,
           quarterHours: deliveryInQ + meetingsInQ,
@@ -2974,7 +3016,10 @@
       phaseHoursInQ[key] = result.phaseHoursInQ[key] * shares.perPhase[key];
     });
     const quarterHours = result.quarterHours * share;
-    const quarterSP = result.quarterSP * share;
+    // Points follow each phase's own month share, the same way hours do.
+    const quarterSP = result.phaseSPInQ
+      ? PHASE_KEYS.reduce((s, key) => s + n(result.phaseSPInQ[key]) * shares.perPhase[key], 0)
+      : result.quarterSP * share;
     return {
       ...result,
       phaseHoursInQ,
