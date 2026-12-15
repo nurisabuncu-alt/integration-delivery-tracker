@@ -3327,7 +3327,7 @@
 
   // Compliance sync: the Web App in compliance-email/Code.gs writes these rows to the shared sheet.
   const COMPLIANCE_SYNC_URL =
-    "https://script.google.com/a/macros/logiwa.com/s/AKfycbzVJ5E606_fdULYOeoJ5sFRRGwUcUUltH12urfI_3R54VMh3akvY-hC32v5QHMZDrBpRw/exec";
+    "https://script.google.com/macros/s/AKfycby35CKN1FrGiCflKZ3rc7zt6Nh7hr-Nra373ehTH8LbLfXw4N5kd5AO7EahlN54g4vEDQ/exec";
   const GOOGLE_CREDENTIAL_KEY = "integration-delivery-google-credential";
   var complianceSyncTimer = null;
 
