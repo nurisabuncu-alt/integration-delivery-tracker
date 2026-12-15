@@ -3325,8 +3325,58 @@
     }
   }
 
+  // Compliance sync: the Web App in compliance-email/Code.gs writes these rows to the shared sheet.
+  const COMPLIANCE_SYNC_URL =
+    "https://script.google.com/a/macros/logiwa.com/s/AKfycbzVJ5E606_fdULYOeoJ5sFRRGwUcUUltH12urfI_3R54VMh3akvY-hC32v5QHMZDrBpRw/exec";
+  const GOOGLE_CREDENTIAL_KEY = "integration-delivery-google-credential";
+  var complianceSyncTimer = null;
+
+  function complianceSyncProjects() {
+    return complianceRows()
+      .filter((row) => row.result.status !== "Excluded")
+      .map(({ p, result }) => {
+        const compliance = ensureCompliance(p);
+        return {
+          name: p.name,
+          owner: compliance.owner,
+          projectStatus: p.status,
+          complianceStatus: result.status,
+          score: result.score,
+          controlsRatio: result.complete + "/" + result.applicable,
+          phase: compliance.phase,
+          overdue: result.overdue.length,
+          nextAction: result.nextAction,
+          controls: result.controls
+            .filter((control) => String(control.record.notes || "").trim())
+            .map((control) => ({
+              name: control.definition.label,
+              status: control.record.status,
+              dueDate: control.record.dueDate || "",
+              completedDate: control.record.completedDate || "",
+              overdue: control.overdue,
+              notes: control.record.notes,
+            })),
+        };
+      });
+  }
+
+  // Sends Compliance rows to the sheet, signed with the user's Google sign-in token.
+  function syncComplianceToSheet() {
+    const idToken = localStorage.getItem(GOOGLE_CREDENTIAL_KEY) || "";
+    if (!idToken) return;
+    fetch(COMPLIANCE_SYNC_URL, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ idToken: idToken, projects: complianceSyncProjects() }),
+    }).catch(() => {});
+  }
+
   function save() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    // One sync shortly after the last change, not one per keystroke.
+    clearTimeout(complianceSyncTimer);
+    complianceSyncTimer = setTimeout(syncComplianceToSheet, 1500);
   }
 
   let state = load() || {
