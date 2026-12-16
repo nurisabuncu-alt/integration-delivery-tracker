@@ -653,21 +653,37 @@ function syncQuarterOkrs(row, phaseRows, tasks) {
       okrAdded += 1;
       return;
     }
-    if (!existing.phases) existing.phases = blankOkrPhases();
-    if (!existing.phaseOverrides) existing.phaseOverrides = {};
-    let changed = false;
-    okrPhaseKeys.forEach((key) => {
-      if (existing.phaseOverrides[key]) return;
-      if (Number(existing.phases[key]) !== Number(computed.phases[key])) {
-        existing.phases[key] = computed.phases[key];
-        changed = true;
-      }
+    const applyComputed = (target, targetLinkId) => {
+      sync.okrPhases[`${targetLinkId}|${quarter}`] = {
+        phases: computed.phases,
+        taskCount: computed.taskCount,
+        quarter,
+        syncedAt,
+      };
+      if (!target.phases) target.phases = blankOkrPhases();
+      if (!target.phaseOverrides) target.phaseOverrides = {};
+      let changed = false;
+      okrPhaseKeys.forEach((key) => {
+        if (target.phaseOverrides[key]) return;
+        if (Number(target.phases[key]) !== Number(computed.phases[key])) {
+          target.phases[key] = computed.phases[key];
+          changed = true;
+        }
+      });
+      if (!changed) return;
+      const overrideCount = okrPhaseKeys.filter((key) => target.phaseOverrides[key]).length;
+      target.syncSource = `Rocketlane · ${computed.taskCount} tasks${overrideCount ? ` · ${overrideCount} manual override${overrideCount === 1 ? "" : "s"}` : ""}`;
+      target.syncedAt = syncedAt;
+      phasesUpdated += 1;
+    };
+    applyComputed(existing, linkId);
+    const baseId = linkId.split("~")[0];
+    snapshot.okr.rows.forEach((sibling) => {
+      if (sibling === existing || sibling.quarter !== quarter) return;
+      const sibId = String(sibling.rocketlaneProjectId || "");
+      if (!sibId || sibId.split("~")[0] !== baseId) return;
+      applyComputed(sibling, sibId);
     });
-    if (!changed) return;
-    const overrideCount = okrPhaseKeys.filter((key) => existing.phaseOverrides[key]).length;
-    existing.syncSource = `Rocketlane · ${computed.taskCount} tasks${overrideCount ? ` · ${overrideCount} manual override${overrideCount === 1 ? "" : "s"}` : ""}`;
-    existing.syncedAt = syncedAt;
-    phasesUpdated += 1;
   });
 }
 
